@@ -119,7 +119,7 @@ Team rules for the generated content package (`ThalesCannonSmallTargets/`), from
 #### Generation
 - Never hand-edit or hand-copy XML under `ThalesCannonSmallTargets/`; change `tools/build.py` and regenerate it from the installed game.
 - Copy `thalescannon` from the installed Home & Harbor DLC and apply only the planned delta: the `slowturret` tag removed. Override nothing else.
-- Never commit the generated package or any other copy of DLC XML, textures or sounds; test fixtures are invented XML.
+- Never commit the generated package or any other copy of DLC XML, textures or sounds; test fixtures are invented XML. The one exception is the Workshop preview render in `docs/workshop/previews/`, which shows the cannon's DLC sprites (credited in `CREDITS.md`, removed on request).
 - Rerun `tools/build.py` and `tests/verify.py` after every game or DLC update.
 
 #### Paths and packages
@@ -132,6 +132,6 @@ Team rules for the generated content package (`ThalesCannonSmallTargets/`), from
 - Make each check script print one `FAIL <reason>` line per failure and exit non-zero on any failure.
 
 #### Review checklist
-- [ ] No file under `ThalesCannonSmallTargets/` was edited by hand, and no DLC content is committed.
+- [ ] No file under `ThalesCannonSmallTargets/` was edited by hand, and no DLC content is committed except the Workshop preview render in `docs/workshop/previews/` (credited in `CREDITS.md`, removed on request).
 - [ ] `python -I tests/verify.py "<game dir>"` passes, and any new delta it allows is the planned one.
 - [ ] DLC items load only through the conditional `FileGroup`, with `%ModDir%` pointed at the DLC package.

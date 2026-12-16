@@ -68,6 +68,17 @@ def attr(el: ET.Element, name: str) -> str | None:
     return None if key is None else el.attrib[key]
 
 
+def parse(path: Path) -> ET.Element:
+    """Parse an XML file and return its root.
+
+    Raises BuildError naming the file if it is not well-formed XML.
+    """
+    try:
+        return ET.parse(path).getroot()
+    except ET.ParseError as err:
+        raise BuildError(f"{path}: not valid XML: {err}") from err
+
+
 def top_level_items(root: ET.Element) -> Iterator[ET.Element]:
     """Yield item definitions under the root or under an <Override>."""
     for child in root:
@@ -82,7 +93,7 @@ def listed_item_files(filelist: Path) -> tuple[ET.Element, list[Path]]:
 
     Raises BuildError on an item path that is not `%ModDir%/...`.
     """
-    root = ET.parse(filelist).getroot()
+    root = parse(filelist)
     files = []
     for entry in root:
         if entry.tag.lower() != "item":
@@ -105,7 +116,7 @@ def find_source(game_dir: Path) -> tuple[ET.Element, Path, ET.Element]:
     for filelist in sorted((game_dir / "DLC").glob("*/filelist.xml")):
         package, files = listed_item_files(filelist)
         for path in files:
-            for el in top_level_items(ET.parse(path).getroot()):
+            for el in top_level_items(parse(path)):
                 if (attr(el, "identifier") or "").lower() == ITEM_ID:
                     found.append((el, path, package))
     if len(found) != 1:
@@ -175,9 +186,9 @@ def load_workshop(path: Path) -> WorkshopConfig:
     Raises BuildError if the file is missing, not JSON, or not the expected shape.
     """
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as err:
-        raise BuildError(f"cannot read {path}: {err}") from err
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as err:
+        raise BuildError(f"cannot read {path} as UTF-8: {err}") from err
     try:
         data = json.loads(text)
     except json.JSONDecodeError as err:
@@ -196,10 +207,10 @@ def load_workshop(path: Path) -> WorkshopConfig:
 
 def game_version(game_dir: Path) -> str:
     """Return the gameversion of the installed Vanilla package."""
-    vanilla = ET.parse(game_dir / "Content" / "ContentPackages" / "Vanilla.xml")
-    version = attr(vanilla.getroot(), "gameversion")
+    path = game_dir / "Content" / "ContentPackages" / "Vanilla.xml"
+    version = attr(parse(path), "gameversion")
     if not version:
-        raise BuildError("Vanilla.xml has no gameversion")
+        raise BuildError(f"{path} has no gameversion")
     return version
 
 
@@ -211,18 +222,27 @@ def write_xml(root: ET.Element, path: Path) -> None:
     path.write_bytes(data.replace(b"\r\n", b"\n") + b"\n")
 
 
-def check_out_dir(out_dir: Path, name: str) -> None:
+def check_out_dir(out_dir: Path, config: WorkshopConfig, config_path: Path) -> None:
     """Refuse an output folder that holds anything but this mod's own package.
 
     Raises BuildError if `out_dir` has a filelist.xml for another package, or an
-    Items folder with no filelist.xml, so a mistyped --out overwrites nothing.
+    Items folder with no filelist.xml, so a mistyped --out overwrites nothing. Also
+    raises if the existing filelist.xml has a steamworkshopid that workshop.json does
+    not repeat, so a rebuild never drops the id the publish tool wrote there.
     """
     filelist = out_dir / "filelist.xml"
     if filelist.exists():
-        found = attr(ET.parse(filelist).getroot(), "name")
-        if found != name:
+        root = parse(filelist)
+        found = attr(root, "name")
+        if found != config["name"]:
             raise BuildError(
                 f"{out_dir} holds another package ({found!r}); not writing"
+            )
+        published = (attr(root, "steamworkshopid") or "").strip()
+        if published and published != config["steamworkshopid"]:
+            raise BuildError(
+                f"{filelist} has steamworkshopid {published!r} but {config_path} has "
+                f"{config['steamworkshopid']!r}; copy the id into {config_path} first"
             )
     elif (out_dir / "Items").exists():
         raise BuildError(f"{out_dir} has Items/ but no filelist.xml; not writing")
@@ -234,11 +254,11 @@ def build(
     """Write the package to `out_dir` and return the summary lines.
 
     Writes `out_dir/Items/ThalesCannon.xml` and `out_dir/filelist.xml`, and deletes
-    nothing. Raises BuildError on unexpected game data, a bad workshop.json, or an
-    `out_dir` that holds another package.
+    nothing. Raises BuildError on unexpected game data, a bad workshop.json, an
+    `out_dir` that holds another package, or a Workshop id missing from workshop.json.
     """
     config = load_workshop(config_path)
-    check_out_dir(out_dir, config["name"])
+    check_out_dir(out_dir, config, config_path)
     source, source_path, dlc = find_source(game_dir)
     dlc_name = (attr(dlc, "name") or "").strip()
     app_id = (attr(dlc, "steamappid") or "").strip()
@@ -302,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         lines = build(args.game_dir, args.out, args.config)
-    except (BuildError, OSError, ET.ParseError) as err:
+    except (BuildError, OSError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
     print("\n".join(lines))

@@ -1,9 +1,10 @@
 """Generate the Steam Workshop preview image for Thales Cannon Small Targets.
 
-The preview is a 512x512 PNG: the Thales Arc Cannon (base, barrel and rail sprites,
-cut from the installed Home & Harbor DLC's texture at the positions its item XML
-gives) over a generated dark gradient, with the title in a font from the game and a
-black outline. The output is deterministic and the PNG carries no metadata.
+The preview is a 512x512 PNG: the Thales Arc Cannon (base, barrel, rail and the two
+charge-prong sprites at rest, cut from the installed Home & Harbor DLC's texture at
+the positions its item XML gives) over a generated dark gradient, with the title in
+a font from the game and a black outline. The output is deterministic and the PNG
+carries no metadata.
 
 Usage: python -I tools/preview.py "<Barotrauma install dir>" [--out FILE]
 """
@@ -42,41 +43,70 @@ class PreviewError(Exception):
 
 
 def pair(value: str | None, what: str) -> tuple[float, float]:
-    """Parse an "x, y" attribute value."""
+    """Parse an "x, y" attribute value; `what` names it in errors.
+
+    Raises PreviewError if the value is missing or not two numbers.
+    """
     if value is None:
         raise PreviewError(f"{ITEM_ID}: missing {what}")
-    x, y = (float(part) for part in value.split(","))
+    try:
+        x, y = (float(part) for part in value.split(","))
+    except ValueError as err:
+        raise PreviewError(f"{ITEM_ID}: {what} {value!r} is not 'x, y'") from err
     return x, y
 
 
-def cut(game_dir: Path, sprite: ET.Element | None, what: str) -> Image.Image:
-    """Cut a sprite out of its texture, as its `texture` and `sourcerect` say."""
-    if sprite is None:
-        raise PreviewError(f"{ITEM_ID}: no {what}")
+def child(parent: ET.Element, tag: str) -> ET.Element:
+    """Return the first `tag` child of `parent`; raise PreviewError if there is none."""
+    found = parent.find(tag)
+    if found is None:
+        raise PreviewError(f"{ITEM_ID}: no {tag}")
+    return found
+
+
+def cut(game_dir: Path, sprite: ET.Element, what: str) -> Image.Image:
+    """Cut a sprite out of its texture, as its `texture` and `sourcerect` say.
+
+    Raises PreviewError naming the sprite on a texture outside the DLC, a bad
+    sourcerect, or a texture that cannot be read.
+    """
     texture = sprite.get("texture") or ""
     if not texture.lower().startswith(MODDIR_TOKEN):
         raise PreviewError(f"{ITEM_ID}: {what} texture {texture!r} is not in the DLC")
     path = game_dir / DLC_DIR / texture[len(MODDIR_TOKEN) :].lstrip("/")
-    x, y, w, h = (int(part) for part in (sprite.get("sourcerect") or "").split(","))
-    with Image.open(path) as sheet:
-        return sheet.convert("RGBA").crop((x, y, x + w, y + h))
+    rect = sprite.get("sourcerect") or ""
+    try:
+        x, y, w, h = (int(part) for part in rect.split(","))
+    except ValueError as err:
+        raise PreviewError(
+            f"{ITEM_ID}: {what} sourcerect {rect!r} is not 'x,y,w,h'"
+        ) from err
+    try:
+        with Image.open(path) as sheet:
+            return sheet.convert("RGBA").crop((x, y, x + w, y + h))
+    except OSError as err:
+        raise PreviewError(f"{ITEM_ID}: {what} texture {path}: {err}") from err
 
 
 def cannon(game_dir: Path) -> Image.Image:
-    """Assemble the cannon at rest from the DLC item's sprites, cropped to fit."""
-    root = ET.parse(game_dir / ITEM_XML).getroot()
+    """Assemble the cannon at rest from the DLC item's sprites, cropped to fit.
+
+    Back to front: barrel, the two charge prongs, base, rail.
+    """
+    xml_path = game_dir / ITEM_XML
+    try:
+        root = ET.parse(xml_path).getroot()
+    except ET.ParseError as err:
+        raise PreviewError(f"{xml_path}: not valid XML: {err}") from err
     item = next((i for i in root.iter("Item") if i.get("identifier") == ITEM_ID), None)
     if item is None:
-        raise PreviewError(f"no {ITEM_ID} item in {ITEM_XML}")
-    turret = item.find("Turret")
-    if turret is None:
-        raise PreviewError(f"{ITEM_ID}: no Turret")
-    barrel_el = turret.find("BarrelSprite")
-    base = cut(game_dir, item.find("Sprite"), "Sprite")
+        raise PreviewError(f"no {ITEM_ID} item in {xml_path}")
+    turret = child(item, "Turret")
+    barrel_el = child(turret, "BarrelSprite")
+    base = cut(game_dir, child(item, "Sprite"), "Sprite")
     barrel = cut(game_dir, barrel_el, "BarrelSprite")
-    rail = cut(game_dir, turret.find("RailSprite"), "RailSprite")
-    origin = None if barrel_el is None else barrel_el.get("origin")
-    barrel_origin = pair(origin, "barrel origin")
+    rail = cut(game_dir, child(turret, "RailSprite"), "RailSprite")
+    barrel_origin = pair(barrel_el.get("origin"), "BarrelSprite origin")
     pivot = pair(turret.get("barrelpos"), "barrelpos")
 
     layer = Image.new("RGBA", (base.width * 2, base.height * 3), (0, 0, 0, 0))
@@ -89,7 +119,7 @@ def cannon(game_dir: Path) -> Image.Image:
     # The two charge prongs, at rest: no charge offset or rotation.
     for prong_el in turret.findall("ChargeSprite"):
         prong = cut(game_dir, prong_el, "ChargeSprite")
-        ox, oy = pair(prong_el.get("origin"), "charge sprite origin")
+        ox, oy = pair(prong_el.get("origin"), "ChargeSprite origin")
         layer.alpha_composite(
             prong, (px - round(prong.width * ox), py - round(prong.height * oy))
         )
@@ -122,7 +152,11 @@ def render(game_dir: Path) -> Image.Image:
     canvas = background()
     gun = cannon(game_dir)
     canvas.alpha_composite(gun, ((SIZE - gun.width) // 2, CANNON_TOP))
-    font = ImageFont.truetype(str(game_dir / TITLE_FONT), TITLE_SIZE)
+    font_path = game_dir / TITLE_FONT
+    try:
+        font = ImageFont.truetype(str(font_path), TITLE_SIZE)
+    except OSError as err:
+        raise PreviewError(f"cannot open the title font {font_path}: {err}") from err
     draw = ImageDraw.Draw(canvas)
     boxes = [
         draw.textbbox((0, 0), line, font=font, stroke_width=OUTLINE_WIDTH)

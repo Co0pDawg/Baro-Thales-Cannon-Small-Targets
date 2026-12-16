@@ -188,6 +188,9 @@ def test_bad_workshop_json(
         ('file="Content/Loop.ogg"', 'file="C:/Loop.ogg"', "does not understand"),
         ('identifier="thalescannonloader"', 'identifier="thalescannon"', "found 2"),
         ('identifier="thalescannon" Tags', 'identifier="other" Tags', "found 0"),
+        (' Tags="turret, SlowTurret ,largeturret"', "", "has no tags attribute"),
+        ('scale="0.5">', 'scale="0.5" image="Gun.png">', "does not understand"),
+        ("</Items>", "", r"Cannon\.xml: not valid XML"),
     ],
 )
 def test_build_refuses_unexpected_game_data(
@@ -198,6 +201,105 @@ def test_build_refuses_unexpected_game_data(
     write(game / CANNON, CANNON_XML.replace(old, new, 1))
     with pytest.raises(build.BuildError, match=match):
         built(game, config, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("rel", "old", "new", "match"),
+    [
+        (
+            "DLC/Fake Harbor/filelist.xml",
+            '"%ModDir%/Content/Items/other.xml"',
+            '"Content/Items/other.xml"',
+            "is not under %ModDir%",
+        ),
+        (
+            "DLC/Fake Harbor/filelist.xml",
+            ' name="Fake &amp; Harbor"',
+            "",
+            "no name or steamappid",
+        ),
+        (
+            "DLC/Fake Harbor/filelist.xml",
+            ' steamappid="123456"',
+            "",
+            "no name or steamappid",
+        ),
+        (
+            "Content/ContentPackages/Vanilla.xml",
+            ' gameversion="9.8.7.6"',
+            "",
+            r"Vanilla\.xml has no gameversion",
+        ),
+    ],
+)
+def test_build_refuses_bad_package_lists(
+    game: Path,
+    config: Path,
+    tmp_path: Path,
+    rel: str,
+    old: str,
+    new: str,
+    match: str,
+) -> None:
+    """Fail on bad DLC or Vanilla package lists, naming the problem."""
+    assert old in FILES[rel]
+    write(game / rel, FILES[rel].replace(old, new, 1))
+    with pytest.raises(build.BuildError, match=match):
+        built(game, config, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [(None, "cannot read"), ("{", "is not valid JSON")],
+)
+def test_unreadable_workshop_json(
+    game: Path, config: Path, tmp_path: Path, text: str | None, match: str
+) -> None:
+    """Refuse a missing or malformed workshop.json, naming it."""
+    if text is None:
+        config.unlink()
+    else:
+        write(config, text)
+    with pytest.raises(build.BuildError, match=match) as raised:
+        built(game, config, tmp_path)
+    assert "workshop.json" in str(raised.value)
+
+
+def test_item_inside_override_is_found(
+    game: Path, config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Find the cannon under an <Override> in the DLC file, in build and verify."""
+    wrapped = CANNON_XML.replace("<Items>", "<Items><Override>", 1).replace(
+        "</Items>", "</Override></Items>", 1
+    )
+    write(game / CANNON, wrapped)
+    out = built(game, config, tmp_path)
+    assert generated_item(out).get("Tags") == "turret,largeturret"
+    code, text = run_verify(game, out, config, capsys)
+    assert code == 0, text
+
+
+@pytest.mark.parametrize("ours", ["", "3888888888"])
+def test_rebuild_refuses_to_drop_a_workshop_id(
+    game: Path, config: Path, tmp_path: Path, ours: str
+) -> None:
+    """Refuse to rebuild over a filelist whose Workshop id workshop.json lacks."""
+    out = built(game, config, tmp_path)
+    filelist = out / "filelist.xml"
+    published = filelist.read_text(encoding="utf-8").replace(
+        'corepackage="false"', 'corepackage="false" steamworkshopid="3999999999"'
+    )
+    write(filelist, published)
+    data = json.loads(config.read_text(encoding="utf-8"))
+    data["steamworkshopid"] = ours
+    write(config, json.dumps(data))
+    with pytest.raises(build.BuildError, match="copy the id into"):
+        built(game, config, tmp_path)
+    assert filelist.read_text(encoding="utf-8") == published
+    data["steamworkshopid"] = "3999999999"
+    write(config, json.dumps(data))
+    built(game, config, tmp_path)
+    assert ET.parse(filelist).getroot().get("steamworkshopid") == "3999999999"
 
 
 def test_build_keeps_other_files_in_out_dir(
@@ -255,14 +357,16 @@ def edit_item(change: Callable[[ET.Element], None]) -> Callable[[Path], None]:
     return tamper
 
 
-def replace_text(rel: str, old: str, new: str) -> Callable[[Path], None]:
+def replace_text(
+    rel: str, old: str, new: str, count: int = 1
+) -> Callable[[Path], None]:
     """Return a tamper step that replaces text in a generated file."""
 
     def tamper(out: Path) -> None:
         path = out / rel
         text = path.read_text(encoding="utf-8")
         assert old in text
-        path.write_text(text.replace(old, new, 1), encoding="utf-8")
+        path.write_text(text.replace(old, new, count), encoding="utf-8")
 
     return tamper
 
@@ -326,6 +430,24 @@ TAMPERS: dict[str, tuple[Callable[[Path], None], str]] = {
         lambda out: write(out / "Items" / "Loader.xml", "<Items />"),
         "package holds",
     ),
+    "missing file": (
+        lambda out: (out / build.ITEM_FILE).unlink(),
+        "package holds ['filelist.xml']",
+    ),
+    "renamed tags key": (
+        replace_text(
+            build.ITEM_FILE, 'Tags="turret,largeturret"', 'tags="turret,largeturret"'
+        ),
+        "tags attribute spelled 'tags', not 'Tags'",
+    ),
+    "root not Items": (
+        replace_text(build.ITEM_FILE, "Items>", "Things>", count=-1),
+        "must be <Items><Override>, found <Things>",
+    ),
+    "item not XML": (
+        replace_text(build.ITEM_FILE, "</Items>", ""),
+        "ThalesCannon.xml: not valid XML",
+    ),
 }
 
 
@@ -370,6 +492,73 @@ def test_verify_fails_when_the_dlc_item_changes(
     assert "differs from a fresh build" in text
 
 
+@pytest.mark.parametrize(
+    ("rel", "old", "new", "expected"),
+    [
+        (
+            "Content/Loop.ogg",
+            None,
+            None,
+            "'Content/Loop.ogg' is not a file in the game",
+        ),
+        (
+            "Content/ContentPackages/Vanilla.xml",
+            ' gameversion="9.8.7.6"',
+            "",
+            "fresh build failed",
+        ),
+    ],
+)
+def test_verify_fails_when_the_game_changes(
+    game: Path,
+    config: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    rel: str,
+    old: str | None,
+    new: str | None,
+    expected: str,
+) -> None:
+    """Fail on a vanished Content/ file or a game the build no longer accepts."""
+    out = built(game, config, tmp_path)
+    if old is None or new is None:
+        (game / rel).unlink()
+    else:
+        write(game / rel, FILES[rel].replace(old, new, 1))
+    code, text = run_verify(game, out, config, capsys)
+    assert code == 1
+    fails = [line for line in text.splitlines() if line.startswith("FAIL ")]
+    assert any(expected in line for line in fails), text
+
+
+def test_verify_with_a_workshop_id(
+    game: Path, config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Pass a build carrying the Workshop id, and fail once the id is removed."""
+    data = json.loads(config.read_text(encoding="utf-8"))
+    data["steamworkshopid"] = "3999999999"
+    write(config, json.dumps(data))
+    out = built(game, config, tmp_path)
+    code, text = run_verify(game, out, config, capsys)
+    assert code == 0, text
+    replace_text("filelist.xml", ' steamworkshopid="3999999999"', "")(out)
+    code, text = run_verify(game, out, config, capsys)
+    assert code == 1
+    assert "FAIL filelist root" in text
+
+
+def test_verify_names_a_bad_workshop_json(
+    game: Path, config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Name workshop.json and the needed keys, not a bare missing key."""
+    out = built(game, config, tmp_path)
+    write(config, json.dumps({"modversion": "1.2.3", "steamworkshopid": ""}))
+    code, text = run_verify(game, out, config, capsys)
+    assert code == 1
+    assert "workshop.json: needs string values for name" in text
+    assert "FAIL 'name'" not in text
+
+
 def test_verify_checks_paths_with_exact_case(
     game: Path, config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -381,3 +570,58 @@ def test_verify_checks_paths_with_exact_case(
     code, text = run_verify(game, out, config, capsys)
     assert code == 1
     assert "/Content/Gun.png' is not a file" in text
+
+
+def test_utf16_workshop_json_is_named_not_a_traceback(
+    game: Path, config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Windows PowerShell 5.1 saves UTF-16 by default; both tools must say so."""
+    out = built(game, config, tmp_path)
+    config.write_text(config.read_text(encoding="utf-8"), encoding="utf-16")
+    with pytest.raises(build.BuildError, match=r"workshop\.json as UTF-8"):
+        built(game, config, tmp_path)
+    code, text = run_verify(game, out, config, capsys)
+    assert code == 1
+    assert "workshop.json: not UTF-8" in text
+
+
+def test_workshop_json_with_a_bom_is_read(
+    game: Path, config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Accept the byte order mark that some Windows editors add."""
+    config.write_text(config.read_text(encoding="utf-8"), encoding="utf-8-sig")
+    code, text = run_verify(game, built(game, config, tmp_path), config, capsys)
+    assert code == 0, text
+
+
+def test_verify_names_a_malformed_workshop_json(
+    game: Path, config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Name workshop.json when it is not JSON at all."""
+    out = built(game, config, tmp_path)
+    write(config, "{")
+    code, text = run_verify(game, out, config, capsys)
+    assert code == 1
+    assert "workshop.json: not valid JSON" in text
+
+
+def test_rebuild_after_adding_the_first_workshop_id(
+    game: Path, config: Path, tmp_path: Path
+) -> None:
+    """Rebuild a package that has no id yet once workshop.json gains one."""
+    built(game, config, tmp_path)
+    data = json.loads(config.read_text(encoding="utf-8"))
+    data["steamworkshopid"] = "3999999999"
+    write(config, json.dumps(data))
+    root = ET.parse(built(game, config, tmp_path) / "filelist.xml").getroot()
+    assert root.get("steamworkshopid") == "3999999999"
+
+
+def test_moddir_path_without_a_suffix_is_rewritten(
+    game: Path, config: Path, tmp_path: Path
+) -> None:
+    """Point a %ModDir% value at the DLC even if nothing else marks it a path."""
+    cannon = game / CANNON
+    write(cannon, CANNON_XML.replace('scale="0.5">', 'image="%ModDir%/Art">'))
+    item = generated_item(built(game, config, tmp_path))
+    assert item.get("image") == "%ModDir:Fake & Harbor%/Art"

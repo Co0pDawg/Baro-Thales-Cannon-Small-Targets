@@ -41,6 +41,34 @@ BARE_MODDIR = re.compile(r"%moddir%", re.IGNORECASE)
 Canon = tuple[str, tuple[tuple[str, str], ...], str, str, tuple["Canon", ...]]
 
 
+class VerifyError(Exception):
+    """Raised when an input file cannot be read as expected; the message names it."""
+
+
+def parse(path: Path) -> ET.Element:
+    """Parse an XML file and return its root, naming the file if it is not valid."""
+    try:
+        return ET.parse(path).getroot()
+    except ET.ParseError as err:
+        raise VerifyError(f"{path}: not valid XML: {err}") from err
+
+
+def load_config(path: Path) -> dict[str, str]:
+    """Read workshop.json; raise VerifyError naming it if a key is missing or bad."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except UnicodeDecodeError as err:
+        raise VerifyError(f"{path}: not UTF-8: {err}") from err
+    except json.JSONDecodeError as err:
+        raise VerifyError(f"{path}: not valid JSON: {err}") from err
+    keys = ("name", "modversion", "steamworkshopid")
+    if not isinstance(data, dict) or not all(
+        isinstance(data.get(k), str) for k in keys
+    ):
+        raise VerifyError(f"{path}: needs string values for {', '.join(keys)}")
+    return {k: data[k] for k in keys}
+
+
 def low(el: ET.Element) -> dict[str, str]:
     """Return the element's attributes with lowercased names."""
     return {k.lower(): v for k, v in el.attrib.items()}
@@ -80,16 +108,16 @@ def diff(a: Canon, b: Canon, where: str = "") -> Iterator[str]:
 def find_dlc_item(game_dir: Path) -> tuple[ET.Element, Path, dict[str, str]]:
     """Return the DLC `thalescannon` item, its DLC folder and that DLC's package attrs.
 
-    Raises LookupError unless exactly one definition exists across the DLC lists.
+    Raises VerifyError unless exactly one definition exists across the DLC lists.
     """
     hits = []
     for filelist in sorted((game_dir / "DLC").glob("*/filelist.xml")):
-        package = ET.parse(filelist).getroot()
+        package = parse(filelist)
         for entry in package:
             if entry.tag.lower() != "item":
                 continue
             rel = BARE_MODDIR.sub("", low(entry).get("file", ""), count=1).lstrip("/")
-            stack = [ET.parse(filelist.parent / rel).getroot()]
+            stack = [parse(filelist.parent / rel)]
             while stack:
                 node = stack.pop()
                 for child in node:
@@ -98,7 +126,7 @@ def find_dlc_item(game_dir: Path) -> tuple[ET.Element, Path, dict[str, str]]:
                     elif low(child).get("identifier", "").lower() == ITEM:
                         hits.append((child, filelist.parent, low(package)))
     if len(hits) != 1:
-        raise LookupError(f"{len(hits)} definitions of {ITEM} in the DLC item files")
+        raise VerifyError(f"{len(hits)} definitions of {ITEM} in the DLC item files")
     return hits[0]
 
 
@@ -129,8 +157,8 @@ def check_filelist(
 ) -> list[str]:
     """Return problems with the generated filelist.xml."""
     fails = []
-    root = ET.parse(out_dir / "filelist.xml").getroot()
-    vanilla = ET.parse(game_dir / "Content/ContentPackages/Vanilla.xml").getroot()
+    root = parse(out_dir / "filelist.xml")
+    vanilla = parse(game_dir / "Content/ContentPackages/Vanilla.xml")
     expected = {
         "name": config["name"],
         "modversion": config["modversion"],
@@ -169,7 +197,7 @@ def check_item(
 ) -> tuple[list[str], list[str]]:
     """Return (problems, report lines) for the generated item against the DLC item."""
     fails: list[str] = []
-    root = ET.parse(out_dir / ITEM_PATH).getroot()
+    root = parse(out_dir / ITEM_PATH)
     overrides = [c for c in root if isinstance(c.tag, str)]
     if root.tag != "Items" or len(overrides) != 1 or overrides[0].tag != "Override":
         return [f"{ITEM_PATH} must be <Items><Override>, found <{root.tag}>"], []
@@ -227,11 +255,12 @@ def check_item(
     a, b = canon(plain), canon(generated)
     a = (a[0], tuple(kv for kv in a[1] if kv[0] != source_key), *a[2:])
     b = (b[0], tuple(kv for kv in b[1] if kv[0] != generated_key), *b[2:])
-    fails.extend(f"unexpected difference: {line}" for line in diff(a, b))
+    differences = list(diff(a, b))
+    fails.extend(f"unexpected difference: {line}" for line in differences)
     report = [
         f"diff (DLC item -> generated, %ModDir% rewrite undone): "
         f"@{source_key}: {','.join(before)!r} -> {','.join(after)!r}",
-        f"other differences: {sum(1 for _ in diff(a, b))}; "
+        f"other differences: {len(differences)}; "
         f"%ModDir% -> %ModDir:{dlc_name}% x{rewritten} (DLC item has {source_tokens})",
     ]
     return fails, report
@@ -268,21 +297,20 @@ def rebuild_matches(game_dir: Path, out_dir: Path, config: Path) -> list[str]:
 
 def verify(game_dir: Path, out_dir: Path, config_path: Path) -> list[str]:
     """Print the report and one FAIL line per problem; return the problems."""
-    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config = load_config(config_path)
     source, dlc_dir, dlc = find_dlc_item(game_dir)
     files = package_files(out_dir)
+    fails: list[str] = []
+    report: list[str] = []
     if files != EXPECTED_FILES:
-        fails = [f"package holds {sorted(files)}, not {sorted(EXPECTED_FILES)}"]
-        if not EXPECTED_FILES <= files:
-            return fails
-    else:
-        fails = []
-    fails += check_filelist(out_dir, config, dlc, game_dir)
-    item_fails, report = check_item(
-        out_dir, source, dlc_dir, dlc.get("name", ""), game_dir
-    )
-    fails += item_fails
-    fails += rebuild_matches(game_dir, out_dir, config_path)
+        fails.append(f"package holds {sorted(files)}, not {sorted(EXPECTED_FILES)}")
+    if EXPECTED_FILES <= files:
+        fails += check_filelist(out_dir, config, dlc, game_dir)
+        item_fails, report = check_item(
+            out_dir, source, dlc_dir, dlc.get("name", ""), game_dir
+        )
+        fails += item_fails
+        fails += rebuild_matches(game_dir, out_dir, config_path)
     for line in report:
         print(line)
     for line in fails:
@@ -301,7 +329,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         fails = verify(args.game_dir, args.out, args.config)
-    except (LookupError, OSError, ET.ParseError, json.JSONDecodeError) as err:
+    except (VerifyError, OSError) as err:
         print(f"FAIL {err}")
         return 1
     if fails:

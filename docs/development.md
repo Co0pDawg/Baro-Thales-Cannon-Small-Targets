@@ -8,8 +8,8 @@ Plain XML cannot patch part of an item, so the mod overrides the whole `thalesca
 hand-kept copy that goes stale, `tools/build.py` copies it from the **installed** Home & Harbor DLC (found
 through the item files listed in `DLC/*/filelist.xml`) and applies only this change:
 
-- removes `slowturret` from the item's `Tags`, keeping `turret` and `largeturret` (hardpoint swaps use
-  `largeturret`) in their order;
+- removes `slowturret` from the item's `Tags`, keeping `turret` and `largeturret` in their order (the
+  hardpoint swap is set by `SwappableItem swapidentifier="largeturret"`, which is copied unchanged);
 - rewrites every `%ModDir%/...` path to `%ModDir:Home & Harbor Expansion%/...` (the name is read from the
   DLC's filelist), because in this package `%ModDir%` would resolve to this mod's folder. `Content/...`
   paths are the base game's and stay. Any other path fails the build.
@@ -26,12 +26,12 @@ conditional fails is skipped, so the mod loads cleanly with the DLC off.
 
 From the decompiled game source for 1.15.40.0:
 
-- `Turret.cs:612` caches `isSlowTurret = item.HasTag("slowturret")` when the turret is created. Prefab
+- `Turret.cs:607` caches `isSlowTurret = item.HasTag("slowturret")` when the turret is created. Prefab
   tags are set before the components are built, and saved instance attributes (including `Tags`) are
   applied only afterwards, so the override also reaches cannons already saved in a sub or campaign.
-- `Turret.cs:1240` (auto-operate) and `:1569` (bot gunner) use `AISlowTurretPriority` instead of
-  `AITurretPriority` for a slow turret; `:1265` and `:1601` do the same for turret target items. A
-  priority of 0 means "never". `IsValidTarget` (`:1982`) still requires `AITurretPriority > 0`.
+- `Turret.cs:1235` (auto-operate) and `:1564` (bot gunner) use `AISlowTurretPriority` instead of
+  `AITurretPriority` for a slow turret; `:1260` and `:1596` do the same for turret target items. A
+  priority of 0 means "never". `IsValidTarget` (`:1977`) still requires `AITurretPriority > 0`.
 - Nothing else in the game code or game XML reads `slowturret`.
 
 Targets whose weight with this cannon changes (slow value to normal value; unset means 1), from the game
@@ -54,17 +54,23 @@ Each Thales cannon ammo box spends 10 condition per shot, so it holds 10 shots.
 python -m venv .venv
 .venv/Scripts/python -m pip install --upgrade pip
 .venv/Scripts/python -m pip install --group dev
-.venv/Scripts/python -I tools/build.py "<Barotrauma>"
-.venv/Scripts/python -I tests/verify.py "<Barotrauma>"
+.venv/Scripts/python -I tools/build.py "<Barotrauma>" --out "<Barotrauma>/LocalMods/Thales Cannon Small Targets"
+.venv/Scripts/python -I tests/verify.py "<Barotrauma>" --out "<Barotrauma>/LocalMods/Thales Cannon Small Targets"
 .venv/Scripts/python -m pytest -q tests
 .venv/Scripts/ruff check tools tests
 .venv/Scripts/ruff format --check tools tests
 .venv/Scripts/mypy --strict tools tests
 ```
 
-(`pip install --group` needs pip 25.1 or later.) The build writes `ThalesCannonSmallTargets/`, which is
-git-ignored: it holds a copy of paid DLC XML and is never committed. `steamworkshopid` comes from
-`workshop.json`, so a rebuild never drops it.
+(`pip install --group` needs pip 25.1 or later.) The game's `LocalMods/Thales Cannon Small Targets/`
+folder is the only install: build straight into it with `--out`, as above. Without `--out` the build
+writes `ThalesCannonSmallTargets/` in the repo, which is for checks only (git-ignored: it holds a copy of
+paid DLC XML and is never committed); never copy it to LocalMods, and delete any older
+`LocalMods/ThalesCannonSmallTargets` copy so the game does not load two.
+
+`steamworkshopid` comes from `workshop.json`. If the folder's existing `filelist.xml` has a
+`steamworkshopid` that `workshop.json` does not match (including an empty one), the build stops and asks
+you to copy the id into `workshop.json`, so a rebuild never drops the id the publish tool wrote.
 
 `tests/verify.py` does not import the build. It finds the DLC item itself, undoes the path rewrite on the
 generated copy and compares the whole element tree, every attribute and child order included. It fails
@@ -78,11 +84,13 @@ on:
 - any file in the package besides `filelist.xml` and `Items/ThalesCannon.xml`;
 - a package that a fresh build does not reproduce byte for byte.
 
-The pytest tests use invented XML only, so they run without the game. The verifier is the check against
+Every failure prints one `FAIL <reason>` line, and a file that is not valid XML is named in it.
+
+The pytest tests use invented XML and an invented texture only, so they run without the game
+(`tests/test_preview.py` is skipped if Pillow is not installed). The verifier is the check against
 the real DLC item. That the override loads and bots fire at spinelings is an in-game test.
 
-To play from a local build, copy `ThalesCannonSmallTargets/` into the game's `LocalMods/` folder and
-enable it. Rebuild and verify after every game or DLC update.
+Rebuild into LocalMods and verify after every game or DLC update.
 
 ## Workshop
 

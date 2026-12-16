@@ -60,13 +60,13 @@ This repo ships no game XML. The mod is generated from your own game install, so
 game version. With Python 3.12, where `<Barotrauma>` is the game's install folder:
 
 ```sh
-python -I tools/build.py "<Barotrauma>"
-python -I tests/verify.py "<Barotrauma>"
+python -I tools/build.py "<Barotrauma>" --out "<Barotrauma>/LocalMods/Thales Cannon Small Targets"
+python -I tests/verify.py "<Barotrauma>" --out "<Barotrauma>/LocalMods/Thales Cannon Small Targets"
 ```
 
-This writes the content package to `ThalesCannonSmallTargets/`. Copy that folder into the game's
-`LocalMods/` folder and enable it. Rebuild and verify after every game or DLC update. More in
-[docs/development.md](docs/development.md).
+This writes the content package straight into the game's `LocalMods/` folder; enable it in the game.
+Delete any older `LocalMods/ThalesCannonSmallTargets` copy first, so the game does not load two. Rebuild
+and verify after every game or DLC update. More in [docs/development.md](docs/development.md).
 
 ## Credits and license
 
