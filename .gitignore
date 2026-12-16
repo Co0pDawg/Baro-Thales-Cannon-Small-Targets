@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Generated mod output: a copy of the Home & Harbor DLC's item XML. Build it locally.
+ThalesCannonSmallTargets/
+
+# Scratch build output; also holds copies of DLC XML.
+build/
