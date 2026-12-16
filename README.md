@@ -3,6 +3,8 @@
 A small XML mod for Barotrauma (game 1.15.40.0). Bots, and the cannon's own auto-operate mode, also fire
 the Home & Harbor **Thales Arc Cannon** at small spinelings.
 
+**Subscribe:** https://steamcommunity.com/sharedfiles/filedetails/?id=3857441111
+
 ## What it does
 
 The game tags the Thales Arc Cannon as a "slow turret", like the railgun. When a bot picks a target
