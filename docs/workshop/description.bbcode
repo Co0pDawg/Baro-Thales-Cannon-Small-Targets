@@ -1,0 +1,32 @@
+[h1]Thales Cannon Small Targets[/h1]
+
+Bots, and the cannon's own auto-operate mode, also fire the Home & Harbor [b]Thales Arc Cannon[/b] at small spinelings.
+
+[h2]What it does[/h2]
+The game tags the Thales Arc Cannon as a "slow turret", like the railgun. When a bot picks a target for a slow turret, it uses each creature's slow-turret priority, and that priority is 0 for Spinelings, so a bot on the cannon never shoots them. This mod removes that tag from the cannon only. The cannon then uses the normal turret priorities, like the coilgun and the other quick-firing turrets.
+
+The cannon's stats do not change: same damage, reload, power use, price and hardpoint swap. The game counts the item as coming from this mod, so its tooltip names the mod. From the game code, the change also reaches cannons already built into a submarine or saved in a campaign.
+
+[h2]Requirements[/h2]
+[list]
+[*][b]Home & Harbor DLC.[/b] The mod's item only loads while the DLC is enabled; without it the mod loads and does nothing.
+[*]No LuaCs. This is a plain XML mod.
+[/list]
+
+[h2]Multiplayer[/h2]
+It is a normal content package: everyone gets it from the server when they join, like any other XML mod. It has not been tested in multiplayer.
+
+[h2]Compatibility[/h2]
+It conflicts only with another mod that overrides the Thales Arc Cannon itself. Then the one higher in the mod list wins. Mods that change its ammo boxes or its power generator do not conflict.
+
+[h2]Side effects[/h2]
+Removing the tag changes every target the cannon's bots weigh, not only Spinelings:
+[list]
+[*][b]Now targeted[/b] (before, never): Spineling, Viperling, Swarm Feeder, Leucocyte, Terminal Cell, Guardian Repair Bot, and crawler eggs.
+[*][b]Preferred more[/b] than before: crawlers (large, hatchling and husked ones too) and Tiger Threshers with their hatchlings a bit more, anomaly projectiles a lot more.
+[*][b]More ammo used.[/b] Every shot at a small target spends ammo: each Thales cannon ammo box holds 10 shots.
+[/list]
+Railguns and torpedo launchers are unchanged, so they still ignore small spinelings.
+
+[h2]Support[/h2]
+Maintained for my own play, balanced to stay close to vanilla. Report bugs in the comments with your game version and mod list.
