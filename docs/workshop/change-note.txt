@@ -1,0 +1,1 @@
+First release. Bots, and the cannon's auto-operate mode, also fire the Home & Harbor Thales Arc Cannon at small spinelings. Needs the Home & Harbor DLC.
