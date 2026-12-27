@@ -74,3 +74,5 @@ and verify after every game or DLC update. More in [docs/development.md](docs/de
 
 See [CREDITS.md](CREDITS.md). The MIT license in [LICENSE](LICENSE) covers this repo's code and docs,
 not the game content.
+
+<sub>🤖 Generated with [Claude Code](https://claude.com/claude-code), built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌 in [Orca ADE](https://github.com/stablyai/orca) 🐋</sub>
